@@ -124,6 +124,10 @@ public class MainActivity extends AppCompatActivity implements OnVpnProfileSelec
 				Intent logIntent = new Intent(this, LogActivity.class);
 				startActivity(logIntent);
 				return true;
+			case R.id.menu_routing:
+				Intent routingIntent = new Intent(this, RoutingActivity.class);
+				startActivity(routingIntent);
+				return true;
 			case R.id.menu_settings:
 				Intent settingsIntent = new Intent(this, SettingsActivity.class);
 				startActivity(settingsIntent);

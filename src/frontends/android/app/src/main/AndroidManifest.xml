@@ -81,6 +81,10 @@
             android:label="@string/profile_select_apps" >
         </activity>
         <activity
+            android:name=".ui.RoutingActivity"
+            android:label="@string/routing_title" >
+        </activity>
+        <activity
             android:name=".ui.LogActivity"
             android:label="@string/log_title" >
         </activity>

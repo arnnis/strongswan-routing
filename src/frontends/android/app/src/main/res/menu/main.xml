@@ -33,6 +33,11 @@
         app:showAsAction="withText" />
 
     <item
+        android:id="@+id/menu_routing"
+        android:title="@string/routing_title"
+        app:showAsAction="withText" />
+
+    <item
         android:id="@+id/menu_show_log"
         android:title="@string/show_log"
         app:showAsAction="withText" />

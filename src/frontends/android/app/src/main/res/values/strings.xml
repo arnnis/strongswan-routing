@@ -242,4 +242,32 @@
     <string name="tile_connect">Connect VPN</string>
     <string name="tile_disconnect">Disconnect VPN</string>
 
+    <!-- Routing (v2ray-style geosite/geoip rules) -->
+    <string name="routing_title">Routing</string>
+    <string name="routing_intro">Route traffic like v2rayNG: IP rules are enforced in the VPN tunnel setup, domain lists work as DNS filters. Enable each rule on demand, then reconnect.</string>
+    <string name="routing_master_title">Enable routing rules</string>
+    <string name="routing_master_summary">Apply the rules below to every VPN connection</string>
+    <string name="routing_rule_bypass_private_title">Bypass local &amp; private networks</string>
+    <string name="routing_rule_bypass_private_desc">Keep LAN, loopback and other private ranges off the VPN (geoip:private). Recommended, avoids breaking local services.</string>
+    <string name="routing_rule_block_ads_title">Block ads &amp; trackers</string>
+    <string name="routing_rule_block_ads_desc">DNS filter with ~190k ad/tracker domains (geosite:category-ads-all). Export the list for your DNS, or copy the ad-blocking DNS below into the profile.</string>
+    <string name="routing_rule_bypass_ir_ip_title">Bypass Iranian IPs (direct)</string>
+    <string name="routing_rule_bypass_ir_ip_desc">Send ~2.8k Iranian IPv4/IPv6 ranges straight out, bypassing the VPN (geoip:ir). Enable for faster local services while abroad.</string>
+    <string name="routing_rule_bypass_ir_domains_title">Bypass Iranian sites (domains)</string>
+    <string name="routing_rule_bypass_ir_domains_desc">~130k Iranian hosted domains for split-DNS setups (geosite:ir). Pairs with the Iranian IP rule above.</string>
+    <string name="routing_enforcement_vpn">Enforced in VPN routes</string>
+    <string name="routing_enforcement_dns">DNS filter list (export below)</string>
+    <string name="routing_export">Export list</string>
+    <string name="routing_copy_dns">Copy ad-blocking DNS</string>
+    <string name="routing_entries">%1$s entries</string>
+    <string name="routing_entries_unknown">Loading database…</string>
+    <string name="routing_db_info">Routing databases (%1$s, %2$s entries bundled)</string>
+    <string name="routing_db_info_unknown">Routing databases (%1$s entries bundled)</string>
+    <string name="routing_export_done">Exported %1$s domains</string>
+    <string name="routing_export_failed">Export failed</string>
+    <string name="routing_dns_copied">Ad-blocking DNS copied, paste it into the profile\'s DNS servers field</string>
+    <string name="routing_reconnect_required">Reconnect the VPN to apply routing changes</string>
+    <string name="routing_reconnect_note">Changes apply to every profile after the next (re)connect.</string>
+    <string name="routing_applied">Routing: %1$d bypass ranges active</string>
+
 </resources>

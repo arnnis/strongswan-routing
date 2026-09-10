@@ -48,6 +48,7 @@ import org.strongswan.android.data.VpnProfile.SelectedAppsHandling;
 import org.strongswan.android.data.VpnProfileDataSource;
 import org.strongswan.android.data.VpnProfileSource;
 import org.strongswan.android.data.VpnType.VpnTypeFeature;
+import org.strongswan.android.routing.RoutingManager;
 import org.strongswan.android.logic.VpnStateService.ErrorState;
 import org.strongswan.android.logic.VpnStateService.State;
 import org.strongswan.android.logic.imc.ImcState;
@@ -1186,6 +1187,23 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			/* set a default MTU, will be set by the daemon for regular interfaces */
 			Integer mtu = profile.getMTU();
 			mMtu = mtu == null ? Constants.MTU_MAX : mtu;
+
+			/* merge the enabled v2ray-style geosite/geoip routing rules (e.g.
+			 * bypassed IR ranges) into the subnets before any route is built.
+			 * failures only skip routing rules, never the connection itself */
+			try
+			{
+				int routed = RoutingManager.applyRoutingToSubnets(CharonVpnService.this,
+					mIncludedSubnetsv4, mIncludedSubnetsv6, mExcludedSubnets);
+				if (routed > 0)
+				{
+					Log.i(TAG, "routing rules contributed " + routed + " bypass/include ranges");
+				}
+			}
+			catch (Exception e)
+			{
+				Log.w(TAG, "routing rules not applied", e);
+			}
 		}
 
 		public void addAddress(String address, int prefixLength)

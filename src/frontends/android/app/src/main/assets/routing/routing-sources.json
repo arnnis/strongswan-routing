@@ -1,0 +1,42 @@
+{
+  "generated": "2026-09-10",
+  "note": "Bundled geosite/geoip databases for the v2ray-style routing screen. To update: download the URLs below over the matching files and update 'generated' and 'entries'. See src/frontends/android/ROUTING.md.",
+  "databases": [
+    {
+      "tag": "geoip:ir",
+      "file": "geoip-ir.txt",
+      "format": "CIDR list, one subnet per line (IPv4 + IPv6)",
+      "entries": 2784,
+      "source": "Loyalsoldier/geoip text/ir.txt (aggregates MaxMind GeoLite2 Country, whois/RIR data)",
+      "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/ir.txt",
+      "license": "Aggregation scripts GPL-3.0; underlying GeoLite2 data requires MaxMind attribution (https://www.maxmind.com)"
+    },
+    {
+      "tag": "geoip:private",
+      "file": "geoip-private.txt",
+      "format": "CIDR list, one subnet per line (IPv4 + IPv6)",
+      "entries": 18,
+      "source": "Loyalsoldier/geoip text/private.txt (RFC 1918/4193/5735/6598, loopback, link-local, multicast)",
+      "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/private.txt",
+      "license": "Aggregation scripts GPL-3.0"
+    },
+    {
+      "tag": "geosite:category-ads-all",
+      "file": "geosite-category-ads-all.txt",
+      "format": "domain list, one domain per line",
+      "entries": 186777,
+      "source": "Loyalsoldier/v2ray-rules-dat reject-list.txt (expanded geosite:category-ads-all: EasyList, EasyList China, AdGuard DNS filter, Peter Lowe's adservers, Dan Pollock's hosts)",
+      "url": "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/reject-list.txt",
+      "license": "GPL-3.0 (aggregates EasyList/EasyPrivacy, AdGuard DNS filter and other blocklists, see upstream README)"
+    },
+    {
+      "tag": "geosite:ir",
+      "file": "geosite-ir.txt",
+      "format": "domain list, one domain per line",
+      "entries": 131652,
+      "source": "bootmortis/iran-hosted-domains domains.txt (comprehensive list of Iranian domains/services hosted inside Iran)",
+      "url": "https://github.com/bootmortis/iran-hosted-domains/releases/latest/download/domains.txt",
+      "license": "MIT (bootmortis/iran-hosted-domains)"
+    }
+  ]
+}
