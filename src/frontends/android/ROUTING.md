@@ -33,13 +33,18 @@ time either. Therefore, honestly split by layer:
   so bypassed ranges reliably stay outside the tunnel. Failures only skip
   that rule, never the connection.
 - **Domain rules (`geosite:category-ads-all`, `geosite:ir`) — DNS layer.**
-  The screen shows the entry count, exports the list (hosts format for the
-  ad block list, plain list for bypass) via the Storage Access Framework for
-  use in AdGuard Home / Pi-hole / split-DNS setups, and offers a one-tap copy
-  of an ad-blocking DNS pair (`94.140.14.14 94.140.15.15`, paste into the
-  profile's *DNS servers* field). In practice the `geoip:ir` route rule
-  already bypasses Iranian services hosted on Iranian IPs; the domain list
-  covers split-DNS edge cases.
+  When *Block ads* is on and the active profile sets no custom DNS servers,
+  the tunnel resolves via AdGuard DNS (`94.140.14.14`, `94.140.15.15`), so
+  ad/tracker domains sinkhole to `0.0.0.0` — this is what makes the toggle
+  actually filter ads on-device. An explicitly configured profile DNS always
+  wins (and server-pushed DNS is ignored while ad-blocking DNS is active).
+  The screen also shows entry counts, exports each list (hosts format for
+  the ad block list, plain list for bypass) for AdGuard Home / Pi-hole /
+  split-DNS setups, and offers a one-tap copy of the AdGuard DNS pair.
+  Note: third-party ad/tracker domains get blocked; ads served from the
+  app's own (first-party) domains cannot be DNS-blocked. In practice the
+  `geoip:ir` route rule already bypasses Iranian services hosted on
+  Iranian IPs; the domain list covers split-DNS edge cases.
 
 ## Bundled databases (`app/src/main/assets/routing/`)
 

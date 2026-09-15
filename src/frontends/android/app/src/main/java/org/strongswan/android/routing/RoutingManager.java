@@ -65,6 +65,12 @@ public class RoutingManager
 	/** Prefix for the per-rule enable preferences. */
 	public static final String PREF_RULE_PREFIX = "routing_rule_";
 
+	/** Stable rule identifiers, also used as preference key suffixes. */
+	public static final String RULE_BYPASS_PRIVATE = "bypass-private";
+	public static final String RULE_BLOCK_ADS = "block-ads";
+	public static final String RULE_BYPASS_IR_IP = "bypass-ir-ip";
+	public static final String RULE_BYPASS_IR_DOMAINS = "bypass-ir-domains";
+
 	/**
 	 * Suggested ad-blocking DNS servers (AdGuard default, blocks ads/trackers).
 	 * Space separated so the value can be pasted directly into the profile's
@@ -91,7 +97,7 @@ public class RoutingManager
 	{
 		List<RoutingRule> rules = new ArrayList<>(4);
 		rules.add(new RoutingRule(
-			"bypass-private", "geoip:private",
+			RULE_BYPASS_PRIVATE, "geoip:private",
 			RoutingRule.SelectorKind.GEOIP, RoutingAction.BYPASS_VPN,
 			"geoip-private.txt",
 			"https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/private.txt",
@@ -99,7 +105,7 @@ public class RoutingManager
 			R.string.routing_rule_bypass_private_title,
 			R.string.routing_rule_bypass_private_desc));
 		rules.add(new RoutingRule(
-			"block-ads", "geosite:category-ads-all",
+			RULE_BLOCK_ADS, "geosite:category-ads-all",
 			RoutingRule.SelectorKind.GEOSITE, RoutingAction.BLOCK,
 			"geosite-category-ads-all.txt",
 			"https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/reject-list.txt",
@@ -107,7 +113,7 @@ public class RoutingManager
 			R.string.routing_rule_block_ads_title,
 			R.string.routing_rule_block_ads_desc));
 		rules.add(new RoutingRule(
-			"bypass-ir-ip", "geoip:ir",
+			RULE_BYPASS_IR_IP, "geoip:ir",
 			RoutingRule.SelectorKind.GEOIP, RoutingAction.BYPASS_VPN,
 			"geoip-ir.txt",
 			"https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/ir.txt",
@@ -115,7 +121,7 @@ public class RoutingManager
 			R.string.routing_rule_bypass_ir_ip_title,
 			R.string.routing_rule_bypass_ir_ip_desc));
 		rules.add(new RoutingRule(
-			"bypass-ir-domains", "geosite:ir",
+			RULE_BYPASS_IR_DOMAINS, "geosite:ir",
 			RoutingRule.SelectorKind.GEOSITE, RoutingAction.BYPASS_VPN,
 			"geosite-ir.txt",
 			"https://github.com/bootmortis/iran-hosted-domains/releases/latest/download/domains.txt",
@@ -156,6 +162,37 @@ public class RoutingManager
 	public static void setRuleEnabled(Context context, String ruleId, boolean enabled)
 	{
 		prefs(context).edit().putBoolean(PREF_RULE_PREFIX + ruleId, enabled).apply();
+	}
+
+	/**
+	 * Whether the block-ads rule is currently enabled (default on).
+	 */
+	public static boolean isBlockAdsEnabled(Context context)
+	{
+		return prefs(context).getBoolean(PREF_RULE_PREFIX + RULE_BLOCK_ADS, true);
+	}
+
+	/**
+	 * Whether connections should resolve via the ad-blocking DNS servers.
+	 * This is what makes the block-ads rule actually filter ads on-device:
+	 * ad/tracker domains resolve to 0.0.0.0. An explicitly configured
+	 * profile DNS always wins and disables this.
+	 *
+	 * @param profileHasCustomDns whether the active profile sets its own DNS servers
+	 */
+	public static boolean useAdblockDns(Context context, boolean profileHasCustomDns)
+	{
+		return useAdblockDns(isMasterEnabled(context), isBlockAdsEnabled(context),
+			profileHasCustomDns);
+	}
+
+	/**
+	 * Pure-logic variant of {@link #useAdblockDns(Context, boolean)}, safe to unit test.
+	 */
+	public static boolean useAdblockDns(boolean masterEnabled, boolean blockAdsEnabled,
+										boolean profileHasCustomDns)
+	{
+		return masterEnabled && blockAdsEnabled && !profileHasCustomDns;
 	}
 
 	/**

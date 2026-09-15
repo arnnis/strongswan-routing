@@ -143,4 +143,24 @@ public class RoutingManagerTest
 			"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"));
 		assertEquals(4, priv.size());
 	}
+
+	@Test
+	public void ruleIdConstantsMatchPresets()
+	{
+		List<RoutingRule> rules = RoutingManager.getPresetRules();
+		assertEquals(RoutingManager.RULE_BLOCK_ADS, find(rules, "block-ads").getId());
+		assertEquals(RoutingManager.RULE_BYPASS_IR_IP, find(rules, "bypass-ir-ip").getId());
+		assertEquals(RoutingManager.RULE_BYPASS_PRIVATE, find(rules, "bypass-private").getId());
+		assertEquals(RoutingManager.RULE_BYPASS_IR_DOMAINS, find(rules, "bypass-ir-domains").getId());
+	}
+
+	@Test
+	public void adblockDnsNeedsMasterRuleAndNoCustomDns()
+	{
+		assertTrue(RoutingManager.useAdblockDns(true, true, false));
+		assertFalse("master off disables everything", RoutingManager.useAdblockDns(false, true, false));
+		assertFalse("rule off disables ad DNS", RoutingManager.useAdblockDns(true, false, false));
+		assertFalse("explicit profile DNS always wins", RoutingManager.useAdblockDns(true, true, true));
+		assertFalse("all off", RoutingManager.useAdblockDns(false, false, true));
+	}
 }

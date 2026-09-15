@@ -186,6 +186,7 @@ public class RoutingActivity extends AppCompatActivity
 		TextView tag = row.findViewById(R.id.rule_tag);
 		TextView desc = row.findViewById(R.id.rule_desc);
 		TextView enforcement = row.findViewById(R.id.rule_enforcement);
+		TextView status = row.findViewById(R.id.rule_status);
 		SwitchCompat toggle = row.findViewById(R.id.rule_switch);
 		View dnsRow = row.findViewById(R.id.rule_dns_row);
 		Button export = row.findViewById(R.id.rule_export);
@@ -210,10 +211,12 @@ public class RoutingActivity extends AppCompatActivity
 		{
 			dnsRow.setVisibility(View.VISIBLE);
 			export.setOnClickListener(v -> startExport(rule));
-			if ("block-ads".equals(rule.getId()))
+			if (RoutingManager.RULE_BLOCK_ADS.equals(rule.getId()))
 			{
 				copyDns.setVisibility(View.VISIBLE);
 				copyDns.setOnClickListener(v -> copyAdblockDns());
+				status.setVisibility(View.VISIBLE);
+				status.setText(R.string.routing_adblock_dns_note);
 			}
 			else
 			{

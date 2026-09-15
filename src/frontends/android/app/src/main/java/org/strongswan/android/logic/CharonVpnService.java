@@ -1184,6 +1184,39 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 				mProxyServer = ProxyInfo.buildDirectProxy(profile.getProxyHost(), port, exclusions);
 			}
 
+			/* v2ray-style "block" for the bundled ad list: with no custom DNS
+			 * configured, resolve via an ad-blocking resolver so ad/tracker
+			 * domains sinkhole to 0.0.0.0. this counts as an explicit choice,
+			 * so DNS servers received from the VPN gateway are ignored while
+			 * it is active (an explicit profile DNS always wins instead) */
+			try
+			{
+				if (RoutingManager.useAdblockDns(CharonVpnService.this, mDnsServersConfigured))
+				{
+					for (String server : RoutingManager.ADBLOCK_DNS_SERVERS.split("\\s+"))
+					{
+						try
+						{
+							mDnsServers.add(Utils.parseInetAddress(server));
+							recordAddressFamily(server);
+							mDnsServersConfigured = true;
+						}
+						catch (UnknownHostException e)
+						{
+							e.printStackTrace();
+						}
+					}
+					if (mDnsServersConfigured)
+					{
+						Log.i(TAG, "routing: block-ads active, using ad-blocking DNS");
+					}
+				}
+			}
+			catch (Exception e)
+			{
+				Log.w(TAG, "routing: ad-blocking DNS not applied", e);
+			}
+
 			/* set a default MTU, will be set by the daemon for regular interfaces */
 			Integer mtu = profile.getMTU();
 			mMtu = mtu == null ? Constants.MTU_MAX : mtu;

@@ -61,6 +61,14 @@
         android:textAppearance="?android:attr/textAppearanceSmall"
         android:textStyle="italic" />
 
+    <TextView
+        android:id="@+id/rule_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textAppearance="?android:attr/textAppearanceSmall"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/rule_dns_row"
         android:layout_width="match_parent"

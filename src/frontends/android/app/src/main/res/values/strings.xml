@@ -250,7 +250,8 @@
     <string name="routing_rule_bypass_private_title">Bypass local &amp; private networks</string>
     <string name="routing_rule_bypass_private_desc">Keep LAN, loopback and other private ranges off the VPN (geoip:private). Recommended, avoids breaking local services.</string>
     <string name="routing_rule_block_ads_title">Block ads &amp; trackers</string>
-    <string name="routing_rule_block_ads_desc">DNS filter with ~190k ad/tracker domains (geosite:category-ads-all). Export the list for your DNS, or copy the ad-blocking DNS below into the profile.</string>
+    <string name="routing_rule_block_ads_desc">DNS filter with ~190k ad/tracker domains (geosite:category-ads-all). Works automatically when the profile has no custom DNS; otherwise export the list or copy the DNS below.</string>
+    <string name="routing_adblock_dns_note">ON: connections without custom profile DNS resolve via AdGuard DNS (94.140.14.14), ad domains return 0.0.0.0. First-party/in-app ads may remain.</string>
     <string name="routing_rule_bypass_ir_ip_title">Bypass Iranian IPs (direct)</string>
     <string name="routing_rule_bypass_ir_ip_desc">Send ~2.8k Iranian IPv4/IPv6 ranges straight out, bypassing the VPN (geoip:ir). Enable for faster local services while abroad.</string>
     <string name="routing_rule_bypass_ir_domains_title">Bypass Iranian sites (domains)</string>
