@@ -148,7 +148,7 @@ public class RoutingActivity extends AppCompatActivity
 				RoutingRule rule = mRules.get(i);
 				if (rule.getKind() == RoutingRule.SelectorKind.GEOSITE)
 				{
-					counts[i] = RoutingManager.countDomains(this, rule.getAssetFile());
+					counts[i] = RoutingManager.getRuleEntryCount(this, rule.getAssetFile());
 				}
 				else
 				{

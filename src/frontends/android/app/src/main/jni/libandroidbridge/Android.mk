@@ -4,6 +4,7 @@ include $(CLEAR_VARS)
 # copy-n-paste from Makefile.am
 LOCAL_SRC_FILES := \
 android_jni.c \
+backend/android_adblock.c \
 backend/android_attr.c \
 backend/android_creds.c \
 backend/android_fetcher.c \
@@ -54,7 +55,7 @@ LOCAL_ARM_MODE := arm
 
 LOCAL_PRELINK_MODULE := false
 
-LOCAL_LDLIBS := -llog
+LOCAL_LDLIBS := -llog -landroid
 
 LOCAL_SHARED_LIBRARIES := libstrongswan libipsec libcharon
 

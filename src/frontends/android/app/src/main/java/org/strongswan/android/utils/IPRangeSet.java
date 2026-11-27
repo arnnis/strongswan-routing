@@ -65,24 +65,32 @@ public class IPRangeSet implements Iterable<IPRange>
 		{
 			return;
 		}
-		reinsert:
+		IPRange floor = mRanges.floor(range);
+		if (floor != null)
+		{
+			IPRange replacement = floor.merge(range);
+			if (replacement != null)
+			{
+				mRanges.remove(floor);
+				range = replacement;
+			}
+		}
 		while (true)
 		{
-			Iterator<IPRange> iterator = mRanges.iterator();
-			while (iterator.hasNext())
+			IPRange higher = mRanges.higher(range);
+			if (higher == null)
 			{
-				IPRange existing = iterator.next();
-				IPRange replacement = existing.merge(range);
-				if (replacement != null)
-				{
-					iterator.remove();
-					range = replacement;
-					continue reinsert;
-				}
+				break;
 			}
-			mRanges.add(range);
-			break;
+			IPRange replacement = higher.merge(range);
+			if (replacement == null)
+			{
+				break;
+			}
+			mRanges.remove(higher);
+			range = replacement;
 		}
+		mRanges.add(range);
 	}
 
 	/**
@@ -92,6 +100,11 @@ public class IPRangeSet implements Iterable<IPRange>
 	{
 		if (ranges == this)
 		{
+			return;
+		}
+		if (mRanges.isEmpty())
+		{
+			mRanges.addAll(ranges.mRanges);
 			return;
 		}
 		for (IPRange range : ranges.mRanges)
@@ -136,19 +149,64 @@ public class IPRangeSet implements Iterable<IPRange>
 	}
 
 	/**
-	 * Remove the given ranges from ranges in this set.
+	 * Remove the given ranges from ranges in this set using an O(N + M) sorted-interval sweep.
 	 */
 	public void remove(IPRangeSet ranges)
 	{
+		if (ranges == null || ranges.mRanges.isEmpty() || mRanges.isEmpty())
+		{
+			return;
+		}
 		if (ranges == this)
 		{
 			mRanges.clear();
 			return;
 		}
-		for (IPRange range : ranges.mRanges)
+		ArrayList<IPRange> result = new ArrayList<>(mRanges.size());
+		Iterator<IPRange> itA = mRanges.iterator();
+		Iterator<IPRange> itB = ranges.mRanges.iterator();
+		IPRange cur = itA.hasNext() ? itA.next() : null;
+		IPRange b = itB.hasNext() ? itB.next() : null;
+		while (cur != null && b != null)
 		{
-			remove(range);
+			byte[] curFrom = cur.getFromBytes();
+			byte[] curTo = cur.getToBytes();
+			byte[] bFrom = b.getFromBytes();
+			byte[] bTo = b.getToBytes();
+
+			if (IPRange.compareAddr(bTo, curFrom) < 0)
+			{
+				b = itB.hasNext() ? itB.next() : null;
+			}
+			else if (IPRange.compareAddr(curTo, bFrom) < 0)
+			{
+				result.add(cur);
+				cur = itA.hasNext() ? itA.next() : null;
+			}
+			else
+			{
+				if (IPRange.compareAddr(curFrom, bFrom) < 0)
+				{
+					result.add(new IPRange(curFrom, IPRange.dec(bFrom.clone())));
+				}
+				if (IPRange.compareAddr(bTo, curTo) < 0)
+				{
+					cur = new IPRange(IPRange.inc(bTo.clone()), curTo);
+					b = itB.hasNext() ? itB.next() : null;
+				}
+				else
+				{
+					cur = itA.hasNext() ? itA.next() : null;
+				}
+			}
 		}
+		while (cur != null)
+		{
+			result.add(cur);
+			cur = itA.hasNext() ? itA.next() : null;
+		}
+		mRanges.clear();
+		mRanges.addAll(result);
 	}
 
 	/**
@@ -197,6 +255,37 @@ public class IPRangeSet implements Iterable<IPRange>
 	public Iterator<IPRange> iterator()
 	{
 		return mRanges.iterator();
+	}
+
+	/**
+	 * Create a coarsened copy of this set where no IPv4 subnet has a prefix longer than maxPrefixV4
+	 * and no IPv6 subnet has a prefix longer than maxPrefixV6. Small subnets are expanded to their
+	 * enclosing supernets, merging nearby ranges and dramatically reducing fragmentation when
+	 * subtracting from default routes on Android versions prior to API 33.
+	 */
+	public IPRangeSet coarsen(int maxPrefixV4, int maxPrefixV6)
+	{
+		IPRangeSet result = new IPRangeSet();
+		for (IPRange range : subnets())
+		{
+			java.net.InetAddress from = range.getFrom();
+			if (from == null)
+			{
+				continue;
+			}
+			int len = from.getAddress().length;
+			int maxPrefix = (len == 4) ? maxPrefixV4 : maxPrefixV6;
+			Integer prefix = range.getPrefix();
+			if (prefix != null && prefix > maxPrefix)
+			{
+				result.add(new IPRange(from, maxPrefix));
+			}
+			else
+			{
+				result.add(range);
+			}
+		}
+		return result;
 	}
 
 	/**

@@ -72,15 +72,23 @@ public class RoutingManager
 	public static final String RULE_BYPASS_IR_DOMAINS = "bypass-ir-domains";
 
 	/**
-	 * Suggested ad-blocking DNS servers (AdGuard default, blocks ads/trackers).
-	 * Space separated so the value can be pasted directly into the profile's
-	 * DNS servers field. Offered as a one-tap copy helper on the routing
-	 * screen because BLOCK rules over domain lists are DNS enforced.
+	 * Google Public DNS servers used when local ad-blocking is active and no
+	 * custom profile DNS is configured. Ad/tracker domains in
+	 * {@code geosite:category-ads-all} are sinkholed locally on-device, while
+	 * all other queries resolve via Google DNS.
 	 */
-	public static final String ADBLOCK_DNS_SERVERS = "94.140.14.14 94.140.15.15";
+	public static final String ADBLOCK_DNS_SERVERS = "8.8.8.8 8.8.4.4";
+
+	/**
+	 * Google Public DNS IPv6 servers.
+	 */
+	public static final String ADBLOCK_DNS_SERVERS_V6 = "2001:4860:4860::8888 2001:4860:4860::8844";
 
 	private static final Map<String, IPRangeSet> mRangeCache = new HashMap<>();
 	private static final Map<String, Integer> mDomainCountCache = new HashMap<>();
+	private static volatile boolean sSourceCountsLoaded = false;
+	private static volatile IPRangeSet sCachedBypassSet = null;
+	private static volatile String sCachedBypassKey = null;
 
 	private RoutingManager()
 	{
@@ -196,6 +204,38 @@ public class RoutingManager
 	}
 
 	/**
+	 * Return the Google DNS servers used alongside local ad-blocking,
+	 * optionally including IPv6 servers.
+	 */
+	public static String getAdBlockDnsServers(boolean includeIpv6)
+	{
+		return includeIpv6 ? ADBLOCK_DNS_SERVERS + " " + ADBLOCK_DNS_SERVERS_V6 : ADBLOCK_DNS_SERVERS;
+	}
+
+	/**
+	 * Alias for {@link #useAdblockDns(Context, boolean)}.
+	 */
+	public static boolean isAdBlockDnsActive(Context context, boolean profileHasCustomDns)
+	{
+		return useAdblockDns(context, profileHasCustomDns);
+	}
+
+	/**
+	 * Return the effective DNS servers for a connection: {@link #ADBLOCK_DNS_SERVERS}
+	 * when {@link #isAdBlockDnsActive(Context, boolean)} is true, otherwise the
+	 * profile's configured DNS servers.
+	 */
+	public static String getEffectiveDnsServers(Context context, String profileDnsServers)
+	{
+		boolean hasCustom = profileDnsServers != null && !profileDnsServers.trim().isEmpty();
+		if (isAdBlockDnsActive(context, hasCustom))
+		{
+			return ADBLOCK_DNS_SERVERS;
+		}
+		return profileDnsServers;
+	}
+
+	/**
 	 * Merge all enabled route-enforced rules into the given subnet sets.
 	 * Called while the tunnel is built, before any route is announced to
 	 * {@code VpnService.Builder}, so bypassed ranges reliably stay outside
@@ -206,20 +246,34 @@ public class RoutingManager
 	 * @param excludedSubnets profile excluded subnets (may be added to)
 	 * @return number of IP ranges contributed by routing rules
 	 */
-	public static int applyRoutingToSubnets(Context context, IPRangeSet includedV4,
+	public static synchronized int applyRoutingToSubnets(Context context, IPRangeSet includedV4,
 											IPRangeSet includedV6, IPRangeSet excludedSubnets)
 	{
 		if (!isMasterEnabled(context))
 		{
 			return 0;
 		}
-		int applied = 0;
+		StringBuilder keyBuilder = new StringBuilder();
+		List<RoutingRule> activeRules = new ArrayList<>();
 		for (RoutingRule rule : loadRules(context))
 		{
-			if (!rule.isEnabled() || !rule.isRouteEnforced())
+			if (rule.isEnabled() && rule.isRouteEnforced())
 			{
-				continue;
+				activeRules.add(rule);
+				keyBuilder.append(rule.getId()).append(';');
 			}
+		}
+		String currentKey = keyBuilder.toString();
+		if (sCachedBypassSet != null && currentKey.equals(sCachedBypassKey))
+		{
+			excludedSubnets.add(sCachedBypassSet);
+			return sCachedBypassSet.size();
+		}
+
+		IPRangeSet combinedBypass = new IPRangeSet();
+		int applied = 0;
+		for (RoutingRule rule : activeRules)
+		{
 			try
 			{
 				IPRangeSet ranges = loadGeoIpRanges(context, rule.getAssetFile());
@@ -229,7 +283,7 @@ public class RoutingManager
 				}
 				if (rule.getAction() == RoutingAction.BYPASS_VPN)
 				{
-					excludedSubnets.add(ranges);
+					combinedBypass.add(ranges);
 				}
 				else if (rule.getAction() == RoutingAction.VIA_VPN)
 				{
@@ -245,16 +299,16 @@ public class RoutingManager
 						}
 					}
 				}
-				for (IPRange ignored : ranges)
-				{
-					applied++;
-				}
+				applied += ranges.size();
 			}
 			catch (Exception e)
 			{	/* a single bad rule must never break tunnel establishment */
 				Log.w(TAG, "Skipping routing rule " + rule.getId(), e);
 			}
 		}
+		sCachedBypassSet = combinedBypass;
+		sCachedBypassKey = currentKey;
+		excludedSubnets.add(combinedBypass);
 		return applied;
 	}
 
@@ -271,19 +325,13 @@ public class RoutingManager
 		{
 			return cached;
 		}
-		IPRangeSet ranges = new IPRangeSet();
+		IPRangeSet ranges;
 		try
 		{
 			InputStream in = context.getAssets().open(ASSET_DIR + "/" + assetFile);
 			try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)))
 			{
-				List<String> lines = new ArrayList<>();
-				String line;
-				while ((line = reader.readLine()) != null)
-				{
-					lines.add(line);
-				}
-				ranges = parseCidrLines(lines);
+				ranges = parseCidrReader(reader);
 			}
 		}
 		catch (Exception e)
@@ -296,6 +344,21 @@ public class RoutingManager
 	}
 
 	/**
+	 * Stream CIDR/range lines directly from a {@link BufferedReader} into an {@link IPRangeSet}
+	 * without buffering all lines into an intermediate list.
+	 */
+	public static IPRangeSet parseCidrReader(BufferedReader reader) throws java.io.IOException
+	{
+		IPRangeSet set = new IPRangeSet();
+		String line;
+		while ((line = reader.readLine()) != null)
+		{
+			parseCidrLine(line, set);
+		}
+		return set;
+	}
+
+	/**
 	 * Parse CIDR/range lines into a set. Blank lines, {@code #} comments and
 	 * invalid entries are skipped so a single bad line can never poison a
 	 * whole database. Pure Java, safe to unit test.
@@ -305,50 +368,522 @@ public class RoutingManager
 		IPRangeSet set = new IPRangeSet();
 		for (String raw : lines)
 		{
-			if (raw == null)
-			{
-				continue;
-			}
-			String line = raw.trim();
-			if (line.isEmpty() || line.startsWith("#"))
-			{
-				continue;
-			}
-			/* guard against trailing comments, e.g. "1.2.3.0/24 # comment" */
-			int comment = line.indexOf('#');
-			if (comment >= 0)
-			{
-				line = line.substring(0, comment).trim();
-			}
-			/* guard against inline whitespace garbage */
-			if (line.contains(" ") || line.contains("\t"))
-			{
-				continue;
-			}
-			try
-			{
-				set.add(new IPRange(line));
-			}
-			catch (Exception ignored)
-			{	/* skip invalid entries */
-			}
+			parseCidrLine(raw, set);
 		}
 		return set;
 	}
 
+	private static void parseCidrLine(String raw, IPRangeSet set)
+	{
+		if (raw == null)
+		{
+			return;
+		}
+		String line = raw.trim();
+		if (line.isEmpty() || line.charAt(0) == '#')
+		{
+			return;
+		}
+		/* guard against trailing comments, e.g. "1.2.3.0/24 # comment" */
+		int comment = line.indexOf('#');
+		if (comment >= 0)
+		{
+			line = line.substring(0, comment).trim();
+			if (line.isEmpty())
+			{
+				return;
+			}
+		}
+		/* guard against inline whitespace garbage */
+		for (int i = 0; i < line.length(); i++)
+		{
+			char c = line.charAt(i);
+			if (c == ' ' || c == '\t')
+			{
+				return;
+			}
+		}
+		IPRange range = parseFastCidr(line);
+		if (range != null)
+		{
+			set.add(range);
+		}
+	}
+
 	/**
-	 * Count the domains in a bundled {@code geosite:*} database. The file is
-	 * streamed, never fully loaded, and the result is cached per process.
+	 * Fast numeric IPv4/IPv6 CIDR and range parser without regex or {@code InetAddress.getByName()}.
 	 *
-	 * @return domain count, or -1 if the asset is missing/unreadable
+	 * @return parsed {@link IPRange}, or {@code null} if invalid
 	 */
-	public static synchronized int countDomains(Context context, String assetFile)
+	public static IPRange parseFastCidr(String line)
+	{
+		if (line == null || line.isEmpty())
+		{
+			return null;
+		}
+		int dash = line.indexOf('-');
+		if (dash >= 0)
+		{
+			if (line.indexOf('/') >= 0)
+			{
+				return null;
+			}
+			byte[] left = parseIpLiteral(line, 0, dash);
+			byte[] right = parseIpLiteral(line, dash + 1, line.length());
+			if (left == null || right == null || left.length != right.length)
+			{
+				return null;
+			}
+			return IPRange.fromRangeBytes(left, right);
+		}
+		int slash = line.indexOf('/');
+		int addrEnd = (slash >= 0) ? slash : line.length();
+		byte[] addr = parseIpLiteral(line, 0, addrEnd);
+		if (addr == null)
+		{
+			return null;
+		}
+		int maxPrefix = addr.length * 8;
+		int prefix;
+		if (slash >= 0)
+		{
+			int pStart = slash + 1;
+			if (pStart >= line.length())
+			{
+				return null;
+			}
+			int val = 0;
+			for (int i = pStart; i < line.length(); i++)
+			{
+				char c = line.charAt(i);
+				if (c < '0' || c > '9')
+				{
+					return null;
+				}
+				val = val * 10 + (c - '0');
+				if (val > maxPrefix)
+				{
+					return null;
+				}
+			}
+			prefix = val;
+		}
+		else
+		{
+			prefix = maxPrefix;
+		}
+		return IPRange.fromBytes(addr, prefix);
+	}
+
+	private static byte[] parseIpLiteral(String s, int start, int end)
+	{
+		if (start >= end)
+		{
+			return null;
+		}
+		for (int i = start; i < end; i++)
+		{
+			if (s.charAt(i) == ':')
+			{
+				return parseIPv6(s, start, end);
+			}
+		}
+		return parseIPv4(s, start, end);
+	}
+
+	private static byte[] parseIPv4(String s, int start, int end)
+	{
+		byte[] out = new byte[4];
+		int octetIdx = 0;
+		int val = 0;
+		int digits = 0;
+		for (int i = start; i < end; i++)
+		{
+			char c = s.charAt(i);
+			if (c == '.')
+			{
+				if (digits == 0 || octetIdx >= 3)
+				{
+					return null;
+				}
+				out[octetIdx++] = (byte)val;
+				val = 0;
+				digits = 0;
+			}
+			else if (c >= '0' && c <= '9')
+			{
+				if (digits >= 3)
+				{
+					return null;
+				}
+				val = val * 10 + (c - '0');
+				if (val > 255)
+				{
+					return null;
+				}
+				digits++;
+			}
+			else
+			{
+				return null;
+			}
+		}
+		if (digits == 0 || octetIdx != 3)
+		{
+			return null;
+		}
+		out[3] = (byte)val;
+		return out;
+	}
+
+	private static int hexVal(char c)
+	{
+		if (c >= '0' && c <= '9') return c - '0';
+		if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+		if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+		return -1;
+	}
+
+	private static byte[] parseIPv6(String s, int start, int end)
+	{
+		byte[] out = new byte[16];
+		int[] head = new int[8];
+		int headLen = 0;
+		int[] tail = new int[8];
+		int tailLen = 0;
+		boolean seenDoubleColon = false;
+		int i = start;
+
+		if (s.charAt(i) == ':')
+		{
+			if (i + 1 >= end || s.charAt(i + 1) != ':')
+			{
+				return null;
+			}
+			seenDoubleColon = true;
+			i += 2;
+			if (i == end)
+			{
+				return out;
+			}
+		}
+
+		while (i < end)
+		{
+			int groupStart = i;
+			int val = 0;
+			int digits = 0;
+			boolean hasDot = false;
+			while (i < end)
+			{
+				char c = s.charAt(i);
+				if (c == ':')
+				{
+					break;
+				}
+				if (c == '.')
+				{
+					hasDot = true;
+					break;
+				}
+				int hex = hexVal(c);
+				if (hex < 0 || digits >= 4)
+				{
+					return null;
+				}
+				val = (val << 4) | hex;
+				digits++;
+				i++;
+			}
+			if (hasDot)
+			{
+				byte[] v4 = parseIPv4(s, groupStart, end);
+				if (v4 == null)
+				{
+					return null;
+				}
+				int g1 = ((v4[0] & 0xff) << 8) | (v4[1] & 0xff);
+				int g2 = ((v4[2] & 0xff) << 8) | (v4[3] & 0xff);
+				if (headLen + tailLen + 2 > 8)
+				{
+					return null;
+				}
+				if (seenDoubleColon)
+				{
+					tail[tailLen++] = g1;
+					tail[tailLen++] = g2;
+				}
+				else
+				{
+					head[headLen++] = g1;
+					head[headLen++] = g2;
+				}
+				break;
+			}
+			if (digits == 0 || headLen + tailLen >= 8)
+			{
+				return null;
+			}
+			if (seenDoubleColon)
+			{
+				tail[tailLen++] = val;
+			}
+			else
+			{
+				head[headLen++] = val;
+			}
+			if (i == end)
+			{
+				break;
+			}
+			/* consume ':' */
+			i++;
+			if (i == end)
+			{
+				return null;
+			}
+			if (s.charAt(i) == ':')
+			{
+				if (seenDoubleColon)
+				{
+					return null;
+				}
+				seenDoubleColon = true;
+				i++;
+				if (i == end)
+				{
+					break;
+				}
+			}
+		}
+
+		if (seenDoubleColon)
+		{
+			if (headLen + tailLen >= 8)
+			{
+				return null;
+			}
+		}
+		else if (headLen != 8)
+		{
+			return null;
+		}
+
+		for (int h = 0; h < headLen; h++)
+		{
+			out[h * 2] = (byte)(head[h] >> 8);
+			out[h * 2 + 1] = (byte)(head[h] & 0xff);
+		}
+		int tailOffset = 16 - tailLen * 2;
+		for (int t = 0; t < tailLen; t++)
+		{
+			out[tailOffset + t * 2] = (byte)(tail[t] >> 8);
+			out[tailOffset + t * 2 + 1] = (byte)(tail[t] & 0xff);
+		}
+		return out;
+	}
+
+	/**
+	 * Fast rule entry count lookup from {@code assets/routing/routing-sources.json},
+	 * falling back to streaming line count if the metadata entry is missing.
+	 *
+	 * @return entry count, or -1 if the asset is missing/unreadable
+	 */
+	public static synchronized int getRuleEntryCount(Context context, String assetFile)
 	{
 		Integer cached = mDomainCountCache.get(assetFile);
 		if (cached != null)
 		{
 			return cached;
 		}
+		if (!sSourceCountsLoaded)
+		{
+			sSourceCountsLoaded = true;
+			try
+			{
+				InputStream in = context.getAssets().open(ASSET_DIR + "/routing-sources.json");
+				StringBuilder json = new StringBuilder();
+				try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)))
+				{
+					String line;
+					while ((line = reader.readLine()) != null)
+					{
+						json.append(line);
+					}
+				}
+				mDomainCountCache.putAll(parseSourceEntryCounts(json.toString()));
+			}
+			catch (Exception e)
+			{
+				Log.w(TAG, "Could not read entry counts from routing-sources.json", e);
+			}
+			cached = mDomainCountCache.get(assetFile);
+			if (cached != null)
+			{
+				return cached;
+			}
+		}
+		int count = countDomainsStreaming(context, assetFile);
+		if (count >= 0)
+		{
+			mDomainCountCache.put(assetFile, count);
+		}
+		return count;
+	}
+
+	/**
+	 * Parse per-file entry counts from {@code routing-sources.json} content.
+	 * Pure Java (no {@code org.json} dependency), safe to unit test on JVM.
+	 */
+	public static Map<String, Integer> parseSourceEntryCounts(String jsonContent)
+	{
+		Map<String, Integer> counts = new HashMap<>();
+		if (jsonContent == null || jsonContent.isEmpty())
+		{
+			return counts;
+		}
+		int dbIdx = jsonContent.indexOf("\"databases\"");
+		if (dbIdx < 0)
+		{
+			return counts;
+		}
+		int arrStart = jsonContent.indexOf('[', dbIdx);
+		if (arrStart < 0)
+		{
+			return counts;
+		}
+		int i = arrStart + 1;
+		int len = jsonContent.length();
+		while (i < len)
+		{
+			char c = jsonContent.charAt(i);
+			if (c == ']')
+			{
+				break;
+			}
+			if (c == '{')
+			{
+				int objEnd = findMatchingBrace(jsonContent, i);
+				if (objEnd < 0)
+				{
+					break;
+				}
+				String obj = jsonContent.substring(i, objEnd + 1);
+				String file = extractJsonString(obj, "file");
+				int entries = extractJsonInt(obj, "entries");
+				if (file != null && !file.isEmpty() && entries >= 0)
+				{
+					counts.put(file, entries);
+				}
+				i = objEnd + 1;
+			}
+			else
+			{
+				i++;
+			}
+		}
+		return counts;
+	}
+
+	private static int findMatchingBrace(String s, int openIdx)
+	{
+		int depth = 0;
+		boolean inStr = false;
+		for (int i = openIdx; i < s.length(); i++)
+		{
+			char c = s.charAt(i);
+			if (inStr)
+			{
+				if (c == '\\')
+				{
+					i++;
+				}
+				else if (c == '"')
+				{
+					inStr = false;
+				}
+			}
+			else
+			{
+				if (c == '"')
+				{
+					inStr = true;
+				}
+				else if (c == '{')
+				{
+					depth++;
+				}
+				else if (c == '}')
+				{
+					if (--depth == 0)
+					{
+						return i;
+					}
+				}
+			}
+		}
+		return -1;
+	}
+
+	private static String extractJsonString(String obj, String key)
+	{
+		String pattern = "\"" + key + "\"";
+		int idx = obj.indexOf(pattern);
+		if (idx < 0) return null;
+		int colon = obj.indexOf(':', idx + pattern.length());
+		if (colon < 0) return null;
+		int q1 = obj.indexOf('"', colon + 1);
+		if (q1 < 0) return null;
+		int q2 = obj.indexOf('"', q1 + 1);
+		if (q2 < 0) return null;
+		return obj.substring(q1 + 1, q2);
+	}
+
+	private static int extractJsonInt(String obj, String key)
+	{
+		String pattern = "\"" + key + "\"";
+		int idx = obj.indexOf(pattern);
+		if (idx < 0) return -1;
+		int colon = obj.indexOf(':', idx + pattern.length());
+		if (colon < 0) return -1;
+		int i = colon + 1;
+		while (i < obj.length() && Character.isWhitespace(obj.charAt(i)))
+		{
+			i++;
+		}
+		int val = 0;
+		int digits = 0;
+		while (i < obj.length())
+		{
+			char c = obj.charAt(i);
+			if (c >= '0' && c <= '9')
+			{
+				val = val * 10 + (c - '0');
+				digits++;
+				i++;
+			}
+			else
+			{
+				break;
+			}
+		}
+		return digits > 0 ? val : -1;
+	}
+
+	/**
+	 * Count the domains in a bundled {@code geosite:*} database. Uses the
+	 * cached {@code routing-sources.json} count when available and falls back
+	 * to streaming the asset file.
+	 *
+	 * @return domain count, or -1 if the asset is missing/unreadable
+	 */
+	public static synchronized int countDomains(Context context, String assetFile)
+	{
+		return getRuleEntryCount(context, assetFile);
+	}
+
+	private static int countDomainsStreaming(Context context, String assetFile)
+	{
 		int count = 0;
 		try
 		{
@@ -371,7 +906,6 @@ public class RoutingManager
 			Log.w(TAG, "Could not count routing database " + assetFile, e);
 			return -1;
 		}
-		mDomainCountCache.put(assetFile, count);
 		return count;
 	}
 

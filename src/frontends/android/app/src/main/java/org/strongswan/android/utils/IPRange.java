@@ -31,7 +31,7 @@ import androidx.annotation.NonNull;
  */
 public class IPRange implements Comparable<IPRange>
 {
-	private final byte[] mBitmask = { (byte)0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01 };
+	private static final byte[] BITMASK = { (byte)0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01 };
 	private byte[] mFrom;
 	private byte[] mTo;
 	private Integer mPrefix;
@@ -50,7 +50,7 @@ public class IPRange implements Comparable<IPRange>
 			{
 				if (matching)
 				{
-					if ((mFrom[i] & mBitmask[bit]) != (mTo[i] & mBitmask[bit]))
+					if ((mFrom[i] & BITMASK[bit]) != (mTo[i] & BITMASK[bit]))
 					{
 						mPrefix = (i * 8) + bit;
 						matching = false;
@@ -58,7 +58,7 @@ public class IPRange implements Comparable<IPRange>
 				}
 				else
 				{
-					if ((mFrom[i] & mBitmask[bit]) != 0 || (mTo[i] & mBitmask[bit]) == 0)
+					if ((mFrom[i] & BITMASK[bit]) != 0 || (mTo[i] & BITMASK[bit]) == 0)
 					{
 						mPrefix = null;
 						return;
@@ -68,7 +68,7 @@ public class IPRange implements Comparable<IPRange>
 		}
 	}
 
-	private IPRange(byte[] from, byte[] to)
+	IPRange(byte[] from, byte[] to)
 	{
 		mFrom = from;
 		mTo = to;
@@ -118,6 +118,45 @@ public class IPRange implements Comparable<IPRange>
 	private IPRange(byte[] from, int prefix)
 	{
 		initializeFromCIDR(from, prefix);
+	}
+
+	/**
+	 * Construct an {@link IPRange} from raw address bytes and a prefix length without DNS/regex overhead.
+	 */
+	public static IPRange fromBytes(byte[] base, int prefix)
+	{
+		if (base == null)
+		{
+			throw new IllegalArgumentException("Invalid address");
+		}
+		return new IPRange(base.clone(), prefix);
+	}
+
+	/**
+	 * Construct an {@link IPRange} from raw start/end address bytes without DNS/regex overhead.
+	 */
+	public static IPRange fromRangeBytes(byte[] from, byte[] to)
+	{
+		if (from == null || to == null || from.length != to.length ||
+			(from.length != 4 && from.length != 16))
+		{
+			throw new IllegalArgumentException("Invalid range");
+		}
+		if (compareAddr(from, to) <= 0)
+		{
+			return new IPRange(from.clone(), to.clone());
+		}
+		return new IPRange(to.clone(), from.clone());
+	}
+
+	byte[] getFromBytes()
+	{
+		return mFrom;
+	}
+
+	byte[] getToBytes()
+	{
+		return mTo;
 	}
 
 	private void initializeFromCIDR(byte[] from, int prefix)
@@ -251,7 +290,7 @@ public class IPRange implements Comparable<IPRange>
 		}
 	}
 
-	private int compareAddr(byte a[], byte b[])
+	static int compareAddr(byte a[], byte b[])
 	{
 		if (a.length != b.length)
 		{
@@ -290,7 +329,7 @@ public class IPRange implements Comparable<IPRange>
 		return !(compareAddr(mTo, range.mFrom) < 0 || compareAddr(range.mTo, mFrom) < 0);
 	}
 
-	private byte[] dec(byte[] addr)
+	static byte[] dec(byte[] addr)
 	{
 		for (int i = addr.length - 1; i >= 0; i--)
 		{
@@ -302,7 +341,7 @@ public class IPRange implements Comparable<IPRange>
 		return addr;
 	}
 
-	private byte[] inc(byte[] addr)
+	static byte[] inc(byte[] addr)
 	{
 		for (int i = addr.length - 1; i >= 0; i--)
 		{
@@ -407,7 +446,7 @@ public class IPRange implements Comparable<IPRange>
 			byte[] to = mTo.clone();
 
 			/* find a common prefix */
-			while (i < from.length && (from[i] & mBitmask[bit]) == (to[i] & mBitmask[bit]))
+			while (i < from.length && (from[i] & BITMASK[bit]) == (to[i] & BITMASK[bit]))
 			{
 				if (++bit == 8)
 				{
@@ -453,7 +492,7 @@ public class IPRange implements Comparable<IPRange>
 				int bit_min = (i == common_byte) ? common_bit : 0;
 				for (bit = 7; bit >= bit_min; bit--)
 				{
-					byte mask = mBitmask[bit];
+					byte mask = BITMASK[bit];
 
 					from_cur = from[i] & mask;
 					if (from_prev == 0 && from_cur != 0)

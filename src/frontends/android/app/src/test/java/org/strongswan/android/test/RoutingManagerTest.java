@@ -21,13 +21,19 @@ import org.strongswan.android.routing.RoutingRule;
 import org.strongswan.android.utils.IPRange;
 import org.strongswan.android.utils.IPRangeSet;
 
+import java.io.BufferedReader;
+import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class RoutingManagerTest
@@ -162,5 +168,87 @@ public class RoutingManagerTest
 		assertFalse("rule off disables ad DNS", RoutingManager.useAdblockDns(true, false, false));
 		assertFalse("explicit profile DNS always wins", RoutingManager.useAdblockDns(true, true, true));
 		assertFalse("all off", RoutingManager.useAdblockDns(false, false, true));
+	}
+
+	@Test
+	public void googleDnsConstantsAndHelper()
+	{
+		assertEquals("8.8.8.8 8.8.4.4", RoutingManager.ADBLOCK_DNS_SERVERS);
+		assertEquals("2001:4860:4860::8888 2001:4860:4860::8844", RoutingManager.ADBLOCK_DNS_SERVERS_V6);
+		assertEquals("8.8.8.8 8.8.4.4", RoutingManager.getAdBlockDnsServers(false));
+		assertEquals("8.8.8.8 8.8.4.4 2001:4860:4860::8888 2001:4860:4860::8844",
+			RoutingManager.getAdBlockDnsServers(true));
+	}
+
+	@Test
+	public void fastCidrParserEdgeCases()
+	{
+		/* Valid IPv4 & IPv6 CIDRs, plain IPs, and ranges */
+		assertNotNull(RoutingManager.parseFastCidr("0.0.0.0/0"));
+		assertNotNull(RoutingManager.parseFastCidr("10.0.0.1/32"));
+		assertNotNull(RoutingManager.parseFastCidr("10.0.0.1"));
+		assertNotNull(RoutingManager.parseFastCidr("192.168.1.1-192.168.1.10"));
+		assertNotNull(RoutingManager.parseFastCidr("::/0"));
+		assertNotNull(RoutingManager.parseFastCidr("::1/128"));
+		assertNotNull(RoutingManager.parseFastCidr("::1"));
+		assertNotNull(RoutingManager.parseFastCidr("fe80::/10"));
+		assertNotNull(RoutingManager.parseFastCidr("2001:0db8:85a3:0000:0000:8a2e:0370:7334/128"));
+		assertNotNull(RoutingManager.parseFastCidr("::ffff:192.0.2.0/120"));
+
+		/* Invalid entries must return null */
+		String[] invalid = {
+			null, "", "not-an-ip", "256.0.0.1/24", "1.2.3/24", "1.2.3.4.5/24",
+			"1.2.3.4/33", "1.2.3.4/-1", "1.2.3.4/", "/24", "1.2.3.4/abc",
+			":::/64", "2001::1::2/64", "2001:db8::/129", "1:2:3:4:5:6:7::8/64",
+			"fe80::1%eth0/64", "10.0.0.1-2001:db8::1", "10.0.0.0/8-10.0.0.1"
+		};
+		for (String bad : invalid)
+		{
+			assertNull("expected null for invalid input: " + bad, RoutingManager.parseFastCidr(bad));
+		}
+	}
+
+	@Test
+	public void fastCidrReaderStreamingAndTiming() throws Exception
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.append("# header comment\n\n");
+		for (int i = 0; i < 2100; i++)
+		{
+			int a = 1 + (i / 128);
+			int b = (i % 128) * 2;
+			sb.append(a).append('.').append(b).append(".0.0/24\n");
+		}
+		for (int i = 0; i < 700; i++)
+		{
+			sb.append("2a01:").append(Integer.toHexString(i)).append("::/48\n");
+		}
+		sb.append("45.52.0.0/16 # trailing comment\n");
+		sb.append("bad line with spaces\n");
+
+		long startNs = System.nanoTime();
+		IPRangeSet parsed = RoutingManager.parseCidrReader(
+			new BufferedReader(new StringReader(sb.toString())));
+		long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+		System.out.println("BENCH RoutingManager.parseCidrReader(2801 CIDRs): " +
+			elapsedMs + " ms, ranges=" + parsed.size());
+
+		assertTrue("streaming CIDR parse should be fast (was " + elapsedMs + " ms)", elapsedMs < 500);
+		assertEquals(2801, parsed.size());
+	}
+
+	@Test
+	public void parseSourceEntryCountsHandlesJsonAndFallback()
+	{
+		String json = "{\"generated\":\"2026-09-10\",\"databases\":[" +
+			"{\"file\":\"geosite-category-ads-all.txt\",\"entries\":186777}," +
+			"{\"file\":\"geosite-ir.txt\",\"entries\":131652}" +
+			"]}";
+		Map<String, Integer> counts = RoutingManager.parseSourceEntryCounts(json);
+		assertEquals(Integer.valueOf(186777), counts.get("geosite-category-ads-all.txt"));
+		assertEquals(Integer.valueOf(131652), counts.get("geosite-ir.txt"));
+
+		assertTrue(RoutingManager.parseSourceEntryCounts("not json").isEmpty());
+		assertTrue(RoutingManager.parseSourceEntryCounts("").isEmpty());
 	}
 }

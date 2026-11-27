@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "android_jni.h"
+#include "android_adblock.h"
 #include "android_service.h"
 #include "android_dns_proxy.h"
 #include "../charonservice.h"
@@ -127,6 +128,50 @@ CALLBACK(receiver_esp_cb, void,
 }
 
 /**
+ * Intercept outbound UDP/53 DNS queries for ad domains and synthesize a local
+ * sinkhole response directly on the TUN device, skipping ESP/network.
+ */
+static bool handle_adblock_dns(private_android_service_t *this,
+							   ip_packet_t *packet)
+{
+	host_t *dst, *src;
+	chunk_t data;
+	uint8_t resp[512];
+	size_t resp_len = 0;
+	ip_packet_t *resp_packet;
+
+	if (packet->get_next_header(packet) != IPPROTO_UDP)
+	{
+		return FALSE;
+	}
+	dst = packet->get_destination(packet);
+	if (dst->get_port(dst) != 53)
+	{
+		return FALSE;
+	}
+	data = packet->get_payload(packet);
+	if (data.len < 8)
+	{
+		return FALSE;
+	}
+	data = chunk_skip(data, 8);
+	if (!android_adblock_handle_dns_query(data.ptr, data.len,
+										  resp, sizeof(resp), &resp_len))
+	{
+		return FALSE;
+	}
+	src = packet->get_source(packet);
+	resp_packet = ip_packet_create_udp_from_data(dst, src,
+												 chunk_create(resp, resp_len));
+	if (resp_packet)
+	{
+		deliver_plain(this, resp_packet);
+	}
+	packet->destroy(packet);
+	return TRUE;
+}
+
+/**
  * Job handling outbound plaintext packets
  */
 static job_requeue_t handle_plain(private_android_service_t *this)
@@ -187,6 +232,10 @@ static job_requeue_t handle_plain(private_android_service_t *this)
 	packet = ip_packet_create(raw);
 	if (packet)
 	{
+		if (android_adblock_is_enabled() && handle_adblock_dns(this, packet))
+		{
+			return JOB_REQUEUE_DIRECT;
+		}
 		if (!dns_proxy || !this->dns_proxy->handle(this->dns_proxy, packet))
 		{
 			ipsec->processor->queue_outbound(ipsec->processor, packet);

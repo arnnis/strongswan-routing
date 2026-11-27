@@ -33,14 +33,23 @@ time either. Therefore, honestly split by layer:
   so bypassed ranges reliably stay outside the tunnel. Failures only skip
   that rule, never the connection.
 - **Domain rules (`geosite:category-ads-all`, `geosite:ir`) — DNS layer.**
-  When *Block ads* is on and the active profile sets no custom DNS servers,
-  the tunnel resolves via AdGuard DNS (`94.140.14.14`, `94.140.15.15`), so
-  ad/tracker domains sinkhole to `0.0.0.0` — this is what makes the toggle
-  actually filter ads on-device. An explicitly configured profile DNS always
-  wins (and server-pushed DNS is ignored while ad-blocking DNS is active).
+  When *Block ads* is on, `libandroidbridge` (`backend/android_adblock.c`)
+  loads `routing/geosite-category-ads-all.txt` into an in-memory lowercase
+  string arena and 32-bit offset open-addressed hash table, and
+  `android_service.c:handle_plain()` intercepts outbound UDP/53 DNS queries on
+  the TUN device. Matching ad/tracker domains (with suffix matching) are
+  sinkholed locally on-device (`0.0.0.0` for `A`, `::` for `AAAA`, NOERROR with
+  0 answers for other types, TTL 60s) without sending ESP traffic over the
+  network. Non-matching queries pass through the tunnel normally; when the
+  active profile sets no custom DNS servers, the tunnel uses Google DNS
+  (`8.8.8.8`, `8.8.4.4`, and `2001:4860:4860::8888`, `2001:4860:4860::8844`
+  when IPv6 is active) instead of server-pushed DNS. An explicitly configured
+  profile DNS always wins for upstream resolution (while local UDP/53 sinkhole
+  still blocks matching ad domains; note that Android Private DNS / DoT on
+  TCP/853 bypasses UDP/53).
   The screen also shows entry counts, exports each list (hosts format for
   the ad block list, plain list for bypass) for AdGuard Home / Pi-hole /
-  split-DNS setups, and offers a one-tap copy of the AdGuard DNS pair.
+  split-DNS setups, and offers a one-tap copy of the Google DNS pair.
   Note: third-party ad/tracker domains get blocked; ads served from the
   app's own (first-party) domains cannot be DNS-blocked. In practice the
   `geoip:ir` route rule already bypasses Iranian services hosted on

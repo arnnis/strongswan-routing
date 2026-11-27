@@ -19,11 +19,13 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/utsname.h>
+#include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <errno.h>
 
 #include "charonservice.h"
 #include "android_jni.h"
+#include "backend/android_adblock.h"
 #include "backend/android_attr.h"
 #include "backend/android_creds.h"
 #include "backend/android_fetcher.h"
@@ -764,9 +766,30 @@ JNI_METHOD(CharonVpnService, deinitializeCharon, void)
 {
 	/* deinitialize charon before we destroy our own objects */
 	libcharon_deinit();
+	android_adblock_destroy();
 	charonservice_deinit(env);
 	libipsec_deinit();
 	library_deinit();
+}
+
+/**
+ * Configure native local ad-domain DNS sinkhole
+ */
+JNI_METHOD(CharonVpnService, nativeSetAdBlock, void,
+	jobject asset_manager, jboolean enabled)
+{
+	AAssetManager *mgr;
+
+	if (!enabled || !asset_manager)
+	{
+		android_adblock_destroy();
+		return;
+	}
+	mgr = AAssetManager_fromJava(env, asset_manager);
+	if (!mgr || !android_adblock_init_from_asset(mgr, "routing/geosite-category-ads-all.txt"))
+	{
+		DBG1(DBG_DMN, "failed to initialize native adblock domain list");
+	}
 }
 
 /**

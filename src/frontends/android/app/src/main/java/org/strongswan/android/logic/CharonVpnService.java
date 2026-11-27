@@ -30,6 +30,8 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetManager;
+import android.net.IpPrefix;
 import android.net.ProxyInfo;
 import android.net.VpnService;
 import android.os.Build;
@@ -299,6 +301,9 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 											(mCurrentProfile.getFlags() & VpnProfile.FLAGS_IPv6_TRANSPORT) != 0))
 						{
 							Log.i(TAG, "charon started");
+							boolean adblockEnabled = RoutingManager.isMasterEnabled(this) &&
+													 RoutingManager.isBlockAdsEnabled(this);
+							nativeSetAdBlock(adblockEnabled ? getAssets() : null, adblockEnabled);
 
 							if (mCurrentProfile.getVpnType().has(VpnTypeFeature.USER_PASS) &&
 								mCurrentProfile.getPassword() == null)
@@ -824,6 +829,14 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	public native void initiate(String config);
 
 	/**
+	 * Configure native local ad-domain DNS sinkhole, provided by libandroidbridge.so
+	 *
+	 * @param assetManager Android AssetManager (or null when disabled)
+	 * @param enabled true to load geosite:category-ads-all and enable local sinkhole
+	 */
+	public native void nativeSetAdBlock(AssetManager assetManager, boolean enabled);
+
+	/**
 	 * Adapter for VpnService.Builder which is used to access it safely via JNI.
 	 * There is a corresponding C object to access it from native code.
 	 */
@@ -1119,6 +1132,8 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 		private final List<InetAddress> mDnsServers = new ArrayList<>();
 		private int mMtu;
 		private boolean mIPv4Seen, mIPv6Seen, mDnsServersConfigured;
+		private boolean mAdblockDnsActive, mAdblockIpv6DnsAdded;
+		private Iterable<IPRange> mCachedSubnetsV4, mCachedSubnetsV6;
 		private ProxyInfo mProxyServer;
 
 		public BuilderCache(VpnProfile profile)
@@ -1193,6 +1208,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			{
 				if (RoutingManager.useAdblockDns(CharonVpnService.this, mDnsServersConfigured))
 				{
+					mAdblockDnsActive = true;
 					for (String server : RoutingManager.ADBLOCK_DNS_SERVERS.split("\\s+"))
 					{
 						try
@@ -1208,7 +1224,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 					}
 					if (mDnsServersConfigured)
 					{
-						Log.i(TAG, "routing: block-ads active, using ad-blocking DNS");
+						Log.i(TAG, "routing: block-ads active, using Google DNS + local adblock sinkhole");
 					}
 				}
 			}
@@ -1278,10 +1294,12 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 				if (isIPv6(address))
 				{
 					mRoutesIPv6.add(new IPRange(address, prefixLength));
+					mCachedSubnetsV6 = null;
 				}
 				else
 				{
 					mRoutesIPv4.add(new IPRange(address, prefixLength));
+					mCachedSubnetsV4 = null;
 				}
 			}
 			catch (UnknownHostException ex)
@@ -1314,11 +1332,90 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			}
 		}
 
+		private void excludeSubnetsNative(Builder builder, boolean ipv4)
+		{
+			for (IPRange range : mExcludedSubnets)
+			{
+				if (range.getPrefix() != null)
+				{
+					if (ipv4 && range.getFrom() instanceof Inet4Address)
+					{
+						try
+						{
+							builder.excludeRoute(new IpPrefix(range.getFrom(), range.getPrefix()));
+						}
+						catch (IllegalArgumentException e)
+						{
+							Log.w(TAG, "Failed to exclude IPv4 route: " + range, e);
+						}
+					}
+					else if (!ipv4 && range.getFrom() instanceof Inet6Address)
+					{
+						try
+						{
+							builder.excludeRoute(new IpPrefix(range.getFrom(), range.getPrefix()));
+						}
+						catch (IllegalArgumentException e)
+						{
+							Log.w(TAG, "Failed to exclude IPv6 route: " + range, e);
+						}
+					}
+				}
+				else
+				{
+					for (IPRange s : range.toSubnets())
+					{
+						if (ipv4 && s.getFrom() instanceof Inet4Address && s.getPrefix() != null)
+						{
+							try
+							{
+								builder.excludeRoute(new IpPrefix(s.getFrom(), s.getPrefix()));
+							}
+							catch (IllegalArgumentException e)
+							{
+								Log.w(TAG, "Failed to exclude IPv4 route: " + s, e);
+							}
+						}
+						else if (!ipv4 && s.getFrom() instanceof Inet6Address && s.getPrefix() != null)
+						{
+							try
+							{
+								builder.excludeRoute(new IpPrefix(s.getFrom(), s.getPrefix()));
+							}
+							catch (IllegalArgumentException e)
+							{
+								Log.w(TAG, "Failed to exclude IPv6 route: " + s, e);
+							}
+						}
+					}
+				}
+			}
+		}
+
 		public void applyData(Builder builder)
 		{
 			for (IPRange address : mAddresses)
 			{
 				builder.addAddress(address.getFrom(), address.getPrefix());
+			}
+			if (mAdblockDnsActive && mIPv6Seen && !mAdblockIpv6DnsAdded)
+			{
+				mAdblockIpv6DnsAdded = true;
+				for (String server : new String[]{"2001:4860:4860::8888", "2001:4860:4860::8844"})
+				{
+					try
+					{
+						InetAddress addr = Utils.parseInetAddress(server);
+						if (!mDnsServers.contains(addr))
+						{
+							mDnsServers.add(addr);
+						}
+					}
+					catch (UnknownHostException e)
+					{
+						e.printStackTrace();
+					}
+				}
 			}
 			for (InetAddress server : mDnsServers)
 			{
@@ -1326,21 +1423,29 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			}
 			/* add routes depending on whether split tunneling is allowed or not,
 			 * that is, whether we have to handle and block non-VPN traffic */
+			boolean useNativeExclude = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
 			if ((mSplitTunneling & VpnProfile.SPLIT_TUNNELING_BLOCK_IPV4) == 0)
 			{
 				if (mIPv4Seen)
 				{	/* split tunneling is used depending on the routes and configuration */
-					IPRangeSet ranges = new IPRangeSet();
-					if (mIncludedSubnetsv4.size() > 0)
+					if (mCachedSubnetsV4 == null)
 					{
-						ranges.add(mIncludedSubnetsv4);
+						IPRangeSet ranges = new IPRangeSet();
+						if (mIncludedSubnetsv4.size() > 0)
+						{
+							ranges.add(mIncludedSubnetsv4);
+						}
+						else
+						{
+							ranges.addAll(mRoutesIPv4);
+						}
+						if (!useNativeExclude)
+						{
+							ranges.remove(mExcludedSubnets);
+						}
+						mCachedSubnetsV4 = ranges.subnets();
 					}
-					else
-					{
-						ranges.addAll(mRoutesIPv4);
-					}
-					ranges.remove(mExcludedSubnets);
-					for (IPRange subnet : ranges.subnets())
+					for (IPRange subnet : mCachedSubnetsV4)
 					{
 						try
 						{
@@ -1355,6 +1460,10 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 							}
 						}
 					}
+					if (useNativeExclude)
+					{
+						excludeSubnetsNative(builder, true);
+					}
 				}
 				else
 				{	/* allow traffic that would otherwise be blocked to bypass the VPN */
@@ -1365,23 +1474,34 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			{	/* only needed if we've seen any addresses.  otherwise, traffic
 				 * is blocked by default (we also install no routes in that case) */
 				builder.addRoute("0.0.0.0", 0);
+				if (useNativeExclude)
+				{
+					excludeSubnetsNative(builder, true);
+				}
 			}
 			/* same thing for IPv6 */
 			if ((mSplitTunneling & VpnProfile.SPLIT_TUNNELING_BLOCK_IPV6) == 0)
 			{
 				if (mIPv6Seen)
 				{
-					IPRangeSet ranges = new IPRangeSet();
-					if (mIncludedSubnetsv6.size() > 0)
+					if (mCachedSubnetsV6 == null)
 					{
-						ranges.add(mIncludedSubnetsv6);
+						IPRangeSet ranges = new IPRangeSet();
+						if (mIncludedSubnetsv6.size() > 0)
+						{
+							ranges.add(mIncludedSubnetsv6);
+						}
+						else
+						{
+							ranges.addAll(mRoutesIPv6);
+						}
+						if (!useNativeExclude)
+						{
+							ranges.remove(mExcludedSubnets);
+						}
+						mCachedSubnetsV6 = ranges.subnets();
 					}
-					else
-					{
-						ranges.addAll(mRoutesIPv6);
-					}
-					ranges.remove(mExcludedSubnets);
-					for (IPRange subnet : ranges.subnets())
+					for (IPRange subnet : mCachedSubnetsV6)
 					{
 						try
 						{
@@ -1395,6 +1515,10 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 							}
 						}
 					}
+					if (useNativeExclude)
+					{
+						excludeSubnetsNative(builder, false);
+					}
 				}
 				else
 				{
@@ -1404,6 +1528,10 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			else if (mIPv6Seen)
 			{
 				builder.addRoute("::", 0);
+				if (useNativeExclude)
+				{
+					excludeSubnetsNative(builder, false);
+				}
 			}
 			/* apply selected applications */
 			if (mSelectedApps.size() > 0)
