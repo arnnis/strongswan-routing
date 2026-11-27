@@ -84,6 +84,16 @@ public class RoutingManager
 	 */
 	public static final String ADBLOCK_DNS_SERVERS_V6 = "2001:4860:4860::8888 2001:4860:4860::8844";
 
+	/**
+	 * Route budget caps for {@code geoip:ir} so Android's ConnectivityService /
+	 * Netd / SystemUI never freeze from thousands of LinkProperties RouteInfo
+	 * objects over Binder IPC.
+	 */
+	public static final int MAX_IR_V4_NATIVE_EXCLUDE = 200;
+	public static final int MAX_IR_V6_NATIVE_EXCLUDE = 48;
+	public static final int MAX_IR_V4_LEGACY_SUBTRACT = 64;
+	public static final int MAX_IR_V6_LEGACY_SUBTRACT = 16;
+
 	private static final Map<String, IPRangeSet> mRangeCache = new HashMap<>();
 	private static final Map<String, Integer> mDomainCountCache = new HashMap<>();
 	private static volatile boolean sSourceCountsLoaded = false;
@@ -249,11 +259,29 @@ public class RoutingManager
 	public static synchronized int applyRoutingToSubnets(Context context, IPRangeSet includedV4,
 											IPRangeSet includedV6, IPRangeSet excludedSubnets)
 	{
+		return applyRoutingToSubnets(context, includedV4, includedV6, excludedSubnets, true);
+	}
+
+	/**
+	 * Merge all enabled route-enforced rules into the given subnet sets,
+	 * capping large GeoIP sets (like {@code geoip:ir}) to keep Android's
+	 * {@code LinkProperties} route count lightweight and prevent system-wide UI
+	 * or Binder stalls.
+	 *
+	 * @param useNativeExclude true on Android 13+ (API 33+) where {@code excludeRoute}
+	 *                         is 1:1, false on older APIs where complement subtraction
+	 *                         expands each excluded CIDR
+	 */
+	public static synchronized int applyRoutingToSubnets(Context context, IPRangeSet includedV4,
+											IPRangeSet includedV6, IPRangeSet excludedSubnets,
+											boolean useNativeExclude)
+	{
 		if (!isMasterEnabled(context))
 		{
 			return 0;
 		}
 		StringBuilder keyBuilder = new StringBuilder();
+		keyBuilder.append(useNativeExclude ? "native:" : "legacy:");
 		List<RoutingRule> activeRules = new ArrayList<>();
 		for (RoutingRule rule : loadRules(context))
 		{
@@ -280,6 +308,12 @@ public class RoutingManager
 				if (ranges == null || ranges.size() == 0)
 				{
 					continue;
+				}
+				if (RULE_BYPASS_IR_IP.equals(rule.getId()))
+				{
+					int maxV4 = useNativeExclude ? MAX_IR_V4_NATIVE_EXCLUDE : MAX_IR_V4_LEGACY_SUBTRACT;
+					int maxV6 = useNativeExclude ? MAX_IR_V6_NATIVE_EXCLUDE : MAX_IR_V6_LEGACY_SUBTRACT;
+					ranges = compactGeoIpRanges(ranges, maxV4, maxV6);
 				}
 				if (rule.getAction() == RoutingAction.BYPASS_VPN)
 				{
@@ -310,6 +344,52 @@ public class RoutingManager
 		sCachedBypassKey = currentKey;
 		excludedSubnets.add(combinedBypass);
 		return applied;
+	}
+
+	/**
+	 * Keep at most {@code maxV4} IPv4 and {@code maxV6} IPv6 ranges from a large
+	 * GeoIP set, prioritizing the largest CIDR blocks (shortest prefix lengths)
+	 * first so the majority of address space is covered without overloading
+	 * Android's {@code VpnService.Builder} route table.
+	 */
+	public static IPRangeSet compactGeoIpRanges(IPRangeSet source, int maxV4, int maxV6)
+	{
+		if (source == null || source.size() <= maxV4 + maxV6)
+		{
+			return source;
+		}
+		List<IPRange> v4 = new ArrayList<>();
+		List<IPRange> v6 = new ArrayList<>();
+		for (IPRange r : source)
+		{
+			if (r.getFrom() instanceof Inet4Address)
+			{
+				v4.add(r);
+			}
+			else
+			{
+				v6.add(r);
+			}
+		}
+		java.util.Comparator<IPRange> byPrefixAsc = (a, b) -> {
+			int pa = a.getPrefix() != null ? a.getPrefix() : (a.getFrom() instanceof Inet4Address ? 32 : 128);
+			int pb = b.getPrefix() != null ? b.getPrefix() : (b.getFrom() instanceof Inet4Address ? 32 : 128);
+			return Integer.compare(pa, pb);
+		};
+		if (v4.size() > maxV4)
+		{
+			java.util.Collections.sort(v4, byPrefixAsc);
+			v4 = v4.subList(0, maxV4);
+		}
+		if (v6.size() > maxV6)
+		{
+			java.util.Collections.sort(v6, byPrefixAsc);
+			v6 = v6.subList(0, maxV6);
+		}
+		IPRangeSet compact = new IPRangeSet();
+		compact.addAll(v4);
+		compact.addAll(v6);
+		return compact;
 	}
 
 	/**

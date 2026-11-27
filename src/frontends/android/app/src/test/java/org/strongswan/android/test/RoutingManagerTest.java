@@ -251,4 +251,30 @@ public class RoutingManagerTest
 		assertTrue(RoutingManager.parseSourceEntryCounts("not json").isEmpty());
 		assertTrue(RoutingManager.parseSourceEntryCounts("").isEmpty());
 	}
+
+	@Test
+	public void compactGeoIpRangesKeepsLargestPrefixesWithinBudget() throws Exception
+	{
+		StringBuilder sb = new StringBuilder();
+		// 10 non-adjacent /24s and 2 /16s
+		for (int i = 0; i < 10; i++)
+		{
+			sb.append("10.").append(i * 2).append(".0.0/24\n");
+		}
+		sb.append("5.0.0.0/16\n");
+		sb.append("31.0.0.0/16\n");
+		// 4 non-adjacent IPv6 /32s and 2 /48s
+		sb.append("2a00:1450:4000::/48\n");
+		sb.append("2a00:1450:4002::/48\n");
+		for (int i = 0; i < 4; i++)
+		{
+			sb.append("2a01:5ec").append(i * 2).append("::/32\n");
+		}
+		IPRangeSet full = RoutingManager.parseCidrReader(new BufferedReader(new StringReader(sb.toString())));
+		IPRangeSet compact = RoutingManager.compactGeoIpRanges(full, 4, 2);
+		assertEquals(6, compact.size());
+		String text = compact.toString();
+		assertTrue(text.contains("5.0.0.0/16"));
+		assertTrue(text.contains("31.0.0.0/16"));
+	}
 }

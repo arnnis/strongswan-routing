@@ -1133,7 +1133,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 		private int mMtu;
 		private boolean mIPv4Seen, mIPv6Seen, mDnsServersConfigured;
 		private boolean mAdblockDnsActive, mAdblockIpv6DnsAdded;
-		private Iterable<IPRange> mCachedSubnetsV4, mCachedSubnetsV6;
+		private List<IPRange> mCachedSubnetsV4, mCachedSubnetsV6;
 		private ProxyInfo mProxyServer;
 
 		public BuilderCache(VpnProfile profile)
@@ -1242,8 +1242,9 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			 * failures only skip routing rules, never the connection itself */
 			try
 			{
+				boolean useNativeExclude = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
 				int routed = RoutingManager.applyRoutingToSubnets(CharonVpnService.this,
-					mIncludedSubnetsv4, mIncludedSubnetsv6, mExcludedSubnets);
+					mIncludedSubnetsv4, mIncludedSubnetsv6, mExcludedSubnets, useNativeExclude);
 				if (routed > 0)
 				{
 					Log.i(TAG, "routing rules contributed " + routed + " bypass/include ranges");
@@ -1444,7 +1445,12 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 						{
 							ranges.remove(mExcludedSubnets);
 						}
-						mCachedSubnetsV4 = ranges.subnets();
+						List<IPRange> list = new ArrayList<>();
+						for (IPRange s : ranges.subnets())
+						{
+							list.add(s);
+						}
+						mCachedSubnetsV4 = list;
 					}
 					for (IPRange subnet : mCachedSubnetsV4)
 					{
@@ -1500,7 +1506,12 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 						{
 							ranges.remove(mExcludedSubnets);
 						}
-						mCachedSubnetsV6 = ranges.subnets();
+						List<IPRange> list = new ArrayList<>();
+						for (IPRange s : ranges.subnets())
+						{
+							list.add(s);
+						}
+						mCachedSubnetsV6 = list;
 					}
 					for (IPRange subnet : mCachedSubnetsV6)
 					{
