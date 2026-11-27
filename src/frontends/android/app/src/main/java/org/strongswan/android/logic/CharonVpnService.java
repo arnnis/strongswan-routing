@@ -1332,6 +1332,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			}
 		}
 
+		@TargetApi(Build.VERSION_CODES.TIRAMISU)
 		private void excludeSubnetsNative(Builder builder, boolean ipv4)
 		{
 			for (IPRange range : mExcludedSubnets)
